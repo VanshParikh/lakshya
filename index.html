@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>AI Task Dashboard</title>
+  <link rel="stylesheet" href="styles.css">
+
+  <!-- Chart.js -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+  <!-- Drag & Drop -->
+  <script src="https://cdn.jsdelivr.net/npm/sortablejs@latest/Sortable.min.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400..900;1,400..900&display=swap" rel="stylesheet">
+</head>
+
+
+<body onload="init()">
+
+<div class="container">
+
+  <!-- Sidebar -->
+  <aside class="sidebar">
+
+  <div class="logo-box">
+    <h2>Flowith</h2>
+    <span>AI Productivity</span>
+  </div>
+
+  <nav>
+    <a class="nav-item active" onclick="loadTasks()">
+      <span>📋</span> <p>All Tasks</p>
+    </a>
+
+    <a class="nav-item" onclick="loadUrgentTasks()">
+      <span>⚡</span> <p>Urgent</p>
+    </a>
+
+    <a class="nav-item" onclick="loadDashboard()">
+      <span>📊</span> <p>Dashboard</p>
+    </a>
+  </nav>
+
+  <div class="user-card">
+    <div class="avatar">V</div>
+    <div>
+      <h4>Vansh</h4>
+      <span>Pro User</span>
+    </div>
+  </div>
+
+</aside>
+
+  <!-- Main -->
+  <main class="main">
+
+    <!-- Header -->
+    <header class="header">
+      <h1>AI Task Manager</h1>
+      <div class="user-control">
+
+  <select id="userSelect" onchange="changeUser()" class="user-dropdown">
+    <option value="Vansh">Vansh</option>
+    <option value="Ayan">Ayan</option>
+    <option value="Team1">Team1</option>
+  </select>
+
+  <input id="newUser" class="user-input" placeholder="Add new user..." />
+
+  <button onclick="addUser()" class="user-btn">+</button>
+
+</div>
+    </header>
+
+    <!-- AI Suggestion -->
+    <section class="ai-card">
+      <h3>Next Best Task</h3>
+      <h2 id="suggestionText">Loading...</h2>
+      <span id="suggestionBadge"></span>
+    </section>
+
+    <!-- Add Task -->
+    <section class="add-task-form">
+      <h2>Add Task</h2>
+
+      <input id="title" placeholder="Task Title">
+      <input id="deadline" type="date">
+
+      <input id="effort" type="number" placeholder="Effort (1-10)">
+      <input id="impact" type="number" placeholder="Impact (1-10)">
+      <input id="workload" type="number" placeholder="Workload (1-10)">
+
+      <button onclick="addTask()">Add Task</button>
+    </section>
+
+<div class="upload-card">
+
+  <h3>Upload Tasks</h3>
+
+  <div class="upload-box" onclick="document.getElementById('fileInput').click()">
+    <p id="fileText">📂 Click or Drop CSV file</p>
+    <span>Max size 20MB</span>
+  </div>
+
+  <input type="file" id="fileInput" accept=".csv" hidden>
+
+  <button class="upload-btn" onclick="uploadFile()">Upload Tasks</button>
+
+</div>
+
+    <!-- Dynamic Section -->
+    <section class="tasks">
+      <h2 id="sectionTitle">All Tasks</h2>
+      <div id="taskList"></div>
+    </section>
+
+  </main>
+</div>
+
+<script>
+
+async function uploadFile() {
+  const file = document.getElementById("fileInput").files[0];
+
+  if (!file) {
+    alert("Select file first ❌");
+    return;
+  }
+
+  const formData = new FormData();
+  formData.append("file", file);
+  formData.append("user", USER);
+
+  await fetch(BASE_URL + "/upload", {
+    method: "POST",
+    body: formData
+  });
+
+  alert("Tasks Uploaded ✅");
+
+  loadTasks();
+}
+
+const BASE_URL = "http://127.0.0.1:8000";
+let USER = "Vansh";
+
+function changeUser() {
+  USER = document.getElementById("userSelect").value;
+
+  loadTasks();
+  getSuggestion();
+}
+
+function addUser() {
+  const name = document.getElementById("newUser").value;
+
+  if (!name) return;
+
+  const select = document.getElementById("userSelect");
+
+  const option = document.createElement("option");
+  option.value = name;
+  option.text = name;
+
+  select.appendChild(option);
+
+  document.getElementById("newUser").value = "";
+}
+
+/* INIT */
+function init() {
+  loadTasks();
+  getSuggestion();
+}
+
+/* ADD TASK */
+async function addTask() {
+  const task = {
+    user: USER,
+    title: document.getElementById("title").value,
+    deadline: document.getElementById("deadline").value,
+    effort: Number(document.getElementById("effort").value),
+    impact: Number(document.getElementById("impact").value),
+    workload: Number(document.getElementById("workload").value)
+  };
+
+  if (!task.title || !task.deadline) {
+    alert("Fill all fields ❌");
+    return;
+  }
+
+  await fetch(BASE_URL + "/task", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify(task)
+  });
+
+  alert("Task Added ✅");
+
+  loadTasks();
+  getSuggestion();
+}
+
+/* RENDER TASKS */
+function renderTasks(tasks) {
+  const container = document.getElementById("taskList");
+  container.innerHTML = "";
+
+  tasks.forEach(task => {
+    const div = document.createElement("div");
+    div.className = "task";
+    div.setAttribute("data-id", task.id);
+
+    if (task.is_urgent) div.style.border = "2px solid red";
+
+    div.innerHTML = `
+      <h4>${task.title}</h4>
+      <p>${task.explanation}</p>
+      <small>Priority: ${task.priority}</small><br>
+${task.status !== "completed" ? 
+  `<button onclick="completeTask('${task.id}')">Complete</button>` 
+  : `<span style="color:lightgreen;">✔ Completed</span>`
+}    `;
+
+    container.appendChild(div);
+  });
+
+  // Enable Drag & Drop
+  new Sortable(container, {
+    animation: 150
+  });
+}
+
+/* ALL TASKS */
+async function loadTasks() {
+  document.getElementById("sectionTitle").innerText = "All Tasks";
+
+  const res = await fetch(BASE_URL + "/tasks/" + USER);
+  const data = await res.json();
+
+  renderTasks(data);
+}
+
+/* URGENT TASKS */
+async function loadUrgentTasks() {
+  document.getElementById("sectionTitle").innerText = "Urgent Tasks";
+
+  const res = await fetch(BASE_URL + "/urgent/" + USER);
+  const data = await res.json();
+
+  renderTasks(data);
+}
+
+/* DASHBOARD */
+async function loadDashboard() {
+  document.getElementById("sectionTitle").innerText = "Team Dashboard";
+
+  const res = await fetch(BASE_URL + "/team-dashboard");
+  const data = await res.json();
+
+  const container = document.getElementById("taskList");
+
+  container.innerHTML = `
+    <div class="cards">
+
+      <!-- DONUT -->
+      <div class="chart-card">
+        <h3>AI Reports</h3>
+        <canvas id="donutChart"></canvas>
+      </div>
+
+      <!-- LINE -->
+      <div class="chart-card">
+        <h3>Passing Rate</h3>
+        <canvas id="lineChart"></canvas>
+      </div>
+
+      <!-- BAR -->
+      <div class="chart-card">
+        <h3>Project Time</h3>
+        <canvas id="barChart"></canvas>
+      </div>
+
+    </div>
+
+    <div id="stats"></div>
+  `;
+
+  /* ---------- DONUT ---------- */
+  new Chart(document.getElementById("donutChart"), {
+    type: "doughnut",
+    data: {
+      labels: ["Completed", "Pending", "Other"],
+      datasets: [{
+        data: [53, 24, 23],
+        backgroundColor: ["#a855f7", "#ec4899", "#333"]
+      }]
+    },
+    options: {
+      cutout: "70%",
+      plugins: { legend: { display: false } }
+    }
+  });
+
+  /* ---------- LINE ---------- */
+  new Chart(document.getElementById("lineChart"), {
+    type: "line",
+    data: {
+      labels: ["1","2","3","4","5","6","7"],
+      datasets: [{
+        data: [10,30,20,50,40,60,30],
+        borderColor: "#a855f7",
+        tension: 0.4,
+        fill: false
+      }]
+    },
+    options: {
+      plugins: { legend: { display: false } },
+      scales: {
+        x: { display: false },
+        y: { display: false }
+      }
+    }
+  });
+
+  /* ---------- BAR ---------- */
+  new Chart(document.getElementById("barChart"), {
+    type: "bar",
+    data: {
+      labels: ["Sun","Mon","Tue","Wed","Thu"],
+      datasets: [{
+        data: [12,19,14,22,18],
+        backgroundColor: "#a855f7"
+      }]
+    },
+    options: {
+      plugins: { legend: { display: false } }
+    }
+  });
+
+  /* ---------- TEAM STATS ---------- */
+  const statsDiv = document.getElementById("stats");
+  statsDiv.innerHTML = data.map(u => `
+    <div class="task">
+      <h4>${u.user}</h4>
+      <p>Total Tasks: ${u.total_tasks}</p>
+      <p>Completed: ${u.completed}</p>
+      <p>Productivity: ${u.productivity}%</p>
+    </div>
+  `).join("");
+}
+/* COMPLETE */
+async function completeTask(id) {
+  await fetch(BASE_URL + "/complete/" + id, { method: "PUT" });
+  loadTasks();
+}
+
+/* AI SUGGESTION */
+async function getSuggestion() {
+  const res = await fetch(BASE_URL + "/suggest/" + USER);
+  const data = await res.json();
+
+  if (data.task) {
+    document.getElementById("suggestionText").innerText = data.task.title;
+    document.getElementById("suggestionBadge").innerText = data.task.urgency_label;
+  }
+}
+
+document.getElementById("fileInput").addEventListener("change", function () {
+  const file = this.files[0];
+  if (file) {
+    document.getElementById("fileText").innerText = file.name;
+  }
+});
+
+document.getElementById("userSelect").addEventListener("change", function() {
+  this.style.background = "linear-gradient(90deg, #a855f7, #ec4899)";
+});
+
+document.querySelectorAll(".nav-item").forEach(item => {
+  item.addEventListener("click", function() {
+    document.querySelectorAll(".nav-item").forEach(i => i.classList.remove("active"));
+    this.classList.add("active");
+  });
+});
+
+document.querySelectorAll(".nav-item").forEach(item => {
+  item.addEventListener("click", function() {
+    document.querySelectorAll(".nav-item").forEach(i => i.classList.remove("active"));
+    this.classList.add("active");
+  });
+});
+
+</script>
+
+</body>
+</html>
